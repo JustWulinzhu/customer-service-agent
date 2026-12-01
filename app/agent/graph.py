@@ -21,10 +21,11 @@ llm = ChatOpenAI(
 tools = [query_order]
 
 # 将工具绑定到大模型
-# bind_tools 只是让模型“知道”有这个工具，模型本身不会执行任何代码
+# bind_tools 只是让模型“知道”有这个工具，会把工具的名称、描述、参数格式告诉模型。
+# 但模型本身不会执行 Python 函数。真正执行工具的是后面的 ToolNode
 llm_with_tools = llm.bind_tools(tools)
 
-# 定义 Agent 节点（大脑）
+# 定义 agent 节点（大脑）
 def agent_node(state: AgentState):
     """
     Agent 节点：
@@ -39,37 +40,53 @@ def agent_node(state: AgentState):
         "messages": [response],
     }
 
-# 创建一张空白的图，并告诉它：“以后所有流转的数据，都要符合 AgentState 的格式”
+# 创建一张空白的状态图（流程图），并告诉它：“以后所有流转的数据，都要符合 AgentState 的格式”
 builder = StateGraph(AgentState)
 
-# 把上面的 agent_node（大模型思考）挂载到图上的 agent 节点
+# add_node 是什么？add_node(节点名, 函数)：往图里加一个节点
+# 在图里注册一个叫 "agent" 的节点，这个节点被执行时，就调用 agent_node 函数。
+# 后面你写边的时候，用字符串 "agent" 来指代这个节点。
 builder.add_node("agent", agent_node)
-# LangGraph 提供的预制节点。这是一个真正的执行器。当流程走到这里时，它会自动提取大模型要求的参数，并真正去执行 query_order 这个 Python 函数
+
+# 这里注册一个叫 "tools" 的节点，执行内容是 ToolNode(tools)
+#
+# ToolNode 是 LangGraph 预制的“工具执行器”。当流程走到 tools 节点时，它会检查上一条大模型消息里有没有 tool_calls
+# 如果有的话，找到对应工具，比如 query_order，提取大模型给的参数，真正执行 query_order，把执行结果包装成 ToolMessage，追加到消息历史里
 builder.add_node(
     "tools",
     ToolNode(tools)
 )
 
-# 设置入口，用户一发起对话，第一步永远先交给 agent 节点（大模型）去思考
+# add_edge 加一条固定边，表示“从 A 做完后一定去 B”
+#
+# START 是 LangGraph 内置的入口。这句话意思是：
+# 用户一发起对话，流程第一步永远进入 "agent" 节点，让大模型先思考
 builder.add_edge(START, "agent")
 
-# 设置条件路由，tools_condition：这是 LangGraph 内置的一个极其聪明的判断函数。当 agent 节点执行完后，它会检查大模型的回复：
-# 情况 A：大模型觉得不需要查订单，直接回答了“你好，有什么可以帮您”，没有触发工具调用。tools_condition 就会将其引导向默认的结束节点（END），流程终止。
-# 情况 B：大模型觉得需要查订单，回复了“我要调用 query_order 工具，订单号是123”。tools_condition 就会把流程引导向 tools 节点。
+# 这是条件边。意思是：
+#
+# 当 "agent" 节点执行完后，不要固定去某个节点，而是调用 tools_condition 来判断下一步去哪。
+# tools_condition 是 LangGraph 内置函数。它会检查 agent 节点刚返回的消息：
+# 如果最后一条 AIMessage 里有 tool_calls，说明大模型想调用工具，tools_condition 返回 "tools"，流程去 "tools" 节点。
+# 如果没有 tool_calls，说明大模型已经可以直接回答用户，tools_condition 返回结束标记，流程去 END。
 builder.add_conditional_edges(
     "agent",
     tools_condition
 )
 
-# 工具执行完成后，返回 Agent
-# 当 tools 节点（执行 query_order）查完订单后，拿到了数据库的结果（例如“订单已发货”）。
-# 这条边的作用是：把工具的结果作为新的消息，重新送回给 agent 节点（大模型）。
-# 大模型拿到“订单已发货”的结果后，整合成客气的语言（例如“亲，您的订单已经发货了哦”），再次输出。此时 tools_condition 检查发现没有工具调用，流程结束。
+# 这是一条固定边：
+#
+# tools 节点执行完后，一定回到 agent 节点。
+# 为什么？因为工具执行完只是拿到了原始结果，比如：
+# text：订单 123：已发货
+# 还需要把这条工具结果作为新消息送回大模型，让大模型整合成客服话术，比如：
+# text：亲，您的订单已经发货了哦。
 builder.add_edge("tools", "agent")
 
 # 编译工作流
 # 把上面所有零散的拼图（节点、边、路由）打包成一个可运行的 Runnable 对象。
 # 你可以用 graph.invoke({"messages": [HumanMessage(content="查一下我的订单")]}) 来唤醒这个智能体。
+# 最终得到的 graph 就是我们的 Agent 执行入口
 graph = builder.compile()
 
 ###      流程图
@@ -87,5 +104,21 @@ graph = builder.compile()
 #         [END]
 ###
 
+###
+#用一个完整例子串起来
+# 用户说：
+# text：查一下我的订单，订单号 123
+# 流程：
+#
+# START -> agent
+# agent_node 把消息发给大模型。
+# 大模型判断需要工具，返回带 tool_calls 的 AIMessage。
+# tools_condition 发现有工具调用，路由到 "tools"。
+# ToolNode 执行 query_order(order_id="123")。
+# 工具返回 "订单已发货"，作为 ToolMessage 追加到消息历史。
+# add_edge("tools", "agent") 让流程回到 agent。
+# agent_node 再次调用大模型，这次消息里包含工具结果。
+# 大模型生成：“亲，您的订单已经发货了哦。”
+# 这次没有 tool_calls，tools_condition 路由到 END，流程结束。
 
 # 这个 agent -> tools -> agent 的循环（Loop），就是 Agent 和传统的“一次性 RAG 链（Chain）”最大的区别。它能根据工具返回的结果，自我修正、多步推理，直到完全满足用户需求才结束。这也是智能客服能落地的关键架构。

@@ -24,7 +24,13 @@ def chat(question: str):
         # 运行时配置
         # 这是防止 Agent 陷入死循环的保护机制。Agent 常见结构是 "LLM 思考 → 调工具 → 再思考" 的循环（ReAct 模式）。如果 LLM 一直决定调工具而不给最终答案，就会无限循环
         config = {
-            "recursion_limit": 10
+            "recursion_limit": 10,
+            # 这就告诉 LangGraph，这次执行属于 conversation_001 这个会话
+            # 当下一次调用使用相同的 thread_id 时，LangGraph 会从 Checkpointer 读取之前保存的状态，再处理新消息。
+            # 这样就可以实现对话的连续性。
+            "configurable": {
+                "thread_id": "conversation_001"
+            }
         }
     )
 

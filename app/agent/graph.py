@@ -1,3 +1,5 @@
+import sqlite3
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langchain_openai import ChatOpenAI
 from langgraph.graph import StateGraph, START
 from langgraph.prebuilt import ToolNode, tools_condition
@@ -87,11 +89,21 @@ builder.add_conditional_edges(
 # text：亲，您的订单已经发货了哦。
 builder.add_edge("tools", "agent")
 
+# 创建 SQLite 数据库连接
+conn = sqlite3.connect(
+    "agent_checkpoints.sqlite",
+    check_same_thread = False
+)
+# 创建 Checkpointer
+checkpointer = SqliteSaver(conn)
+# 初始化 Checkpointer 所需的数据表
+checkpointer.setup()
+
 # 编译工作流
 # 把上面所有零散的拼图（节点、边、路由）打包成一个可运行的 Runnable 对象。
 # 你可以用 graph.invoke({"messages": [HumanMessage(content="查一下我的订单")]}) 来唤醒这个智能体。
 # 最终得到的 graph 就是我们的 Agent 执行入口
-graph = builder.compile()
+graph = builder.compile(checkpointer = checkpointer)
 
 ###      流程图
 #       [START]

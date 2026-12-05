@@ -4,6 +4,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from app.config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 from app.agent.state import AgentState
 from app.tools.order_tools import query_order
+from app.tools.refund_tools import check_refund
 
 # 初始化大模型
 llm = ChatOpenAI(
@@ -18,7 +19,10 @@ llm = ChatOpenAI(
 )
 
 # 注册工具
-tools = [query_order]
+tools = [
+    query_order,
+    check_refund
+]
 
 # 将工具绑定到大模型
 # bind_tools 只是让模型“知道”有这个工具，会把工具的名称、描述、参数格式告诉模型。

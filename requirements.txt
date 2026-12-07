@@ -1,6 +1,7 @@
 langgraph
 langchain
 langchain-openai
+langgraph-checkpoint-sqlite
 python-dotenv
 pydantic
 fastapi

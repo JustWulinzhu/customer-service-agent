@@ -1,9 +1,12 @@
+import sqlite3
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langchain_openai import ChatOpenAI
 from langgraph.graph import StateGraph, START
 from langgraph.prebuilt import ToolNode, tools_condition
 from app.config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 from app.agent.state import AgentState
 from app.tools.order_tools import query_order
+from app.tools.refund_tools import check_refund
 
 # 初始化大模型
 llm = ChatOpenAI(
@@ -18,7 +21,10 @@ llm = ChatOpenAI(
 )
 
 # 注册工具
-tools = [query_order]
+tools = [
+    query_order,
+    check_refund
+]
 
 # 将工具绑定到大模型
 # bind_tools 只是让模型“知道”有这个工具，会把工具的名称、描述、参数格式告诉模型。
@@ -83,11 +89,21 @@ builder.add_conditional_edges(
 # text：亲，您的订单已经发货了哦。
 builder.add_edge("tools", "agent")
 
+# 创建 SQLite 数据库连接
+conn = sqlite3.connect(
+    "agent_checkpoints.sqlite",
+    check_same_thread = False
+)
+# 创建 Checkpointer
+checkpointer = SqliteSaver(conn)
+# 初始化 Checkpointer 所需的数据表
+checkpointer.setup()
+
 # 编译工作流
 # 把上面所有零散的拼图（节点、边、路由）打包成一个可运行的 Runnable 对象。
 # 你可以用 graph.invoke({"messages": [HumanMessage(content="查一下我的订单")]}) 来唤醒这个智能体。
 # 最终得到的 graph 就是我们的 Agent 执行入口
-graph = builder.compile()
+graph = builder.compile(checkpointer = checkpointer)
 
 ###      流程图
 #       [START]
